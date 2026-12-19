@@ -29,9 +29,7 @@ window.EngineTimeline = (function () {
     const clips = [];
 
     for (let i = 0; i < N; i++) {
-      const t = N === 1
-        ? (rawStart + span / 2)
-        : (rawStart + (span * i) / (N - 1));
+      const t = N === 1 ? (rawStart + span / 2) : (rawStart + (span * i) / (N - 1));
       clips.push({
         index: i,
         startTime: Math.max(0, Math.min(dur - 0.1, t)),
@@ -49,10 +47,28 @@ window.EngineTimeline = (function () {
       startT: rawStart,
       endT,
       usable,
-      totalDuration: N * outLen,
-      outputDurPerClip: outLen
+      totalDuration: N * outLen
     };
   }
 
-  return { build };
+  function buildWhole(duration, settings) {
+    settings = settings || {};
+    const dur = Number(duration) || 0;
+    if (!isFinite(dur) || dur <= 0) throw new Error('Invalid video duration');
+    const speed = clamp(Number(settings.speed) || 1, C.MIN_SPEED, C.MAX_SPEED);
+    const outLen = dur / speed;
+    return {
+      clips: [{ index: 0, startTime: 0, length: dur, speed, outLength: outLen }],
+      count: 1,
+      clipLen: dur,
+      speed,
+      startT: 0,
+      endT: dur,
+      usable: dur,
+      totalDuration: outLen,
+      whole: true
+    };
+  }
+
+  return { build, buildWhole };
 })();
