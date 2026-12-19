@@ -18,7 +18,7 @@ function cleanName($name, $defaultExt = 'webm') {
   if ($name === '' || $name === '.' || $name === '..') {
     $name = 'preview_' . time() . '.' . $defaultExt;
   }
-  if (!preg_match('/\.(webm|mp4)$/i', $name)) {
+  if (!preg_match('/\.(webm|mp4|gif)$/i', $name)) {
     $name .= '.' . $defaultExt;
   }
   return $name;
