@@ -17,16 +17,22 @@ window.EngineChunkWorker = (function () {
   }
 
   async function processClip(params) {
-    const { fileUrl, clip, videoW, videoH, quality, codecInfo, isFirstClip, onFrameProgress } = params;
+    const { fileUrl, clip, videoW, videoH, quality, qualityParams, codecInfo, isFirstClip, onFrameProgress } = params;
     const C = window.EngineConstants;
-    const q = window.EngineQuality.resolve(quality, videoW, videoH);
-    const cw = q.cw, ch = q.ch, bitrate = q.bitrate, fps = q.fps;
 
+    const q = qualityParams || window.EngineQuality.resolve(quality, videoW, videoH, {
+      format: codecInfo && codecInfo.container === 'mp4' ? 'mp4' : 'webm'
+    });
+
+    const cw = q.cw, ch = q.ch, bitrate = q.bitrate, fps = q.fps;
     const speed = clamp(Number(clip.speed) || 1, C.MIN_SPEED, C.MAX_SPEED);
     const sourceLen = Number(clip.length) || 1;
     const outLen = sourceLen / speed;
-    const totalFrames = Math.max(2, Math.round(outLen * fps));
-    const keyInterval = Math.max(1, Math.round(fps * (C.KEYFRAME_INTERVAL_SEC || 1)));
+    const outLenUs = Math.round(outLen * 1e6);
+
+    const frameDurUs = Math.max(1000, Math.round(1e6 / fps));
+    const minDeltaUs = Math.max(2000, Math.round(frameDurUs * 0.8));
+    const keyIntervalFrames = Math.max(1, Math.round(fps * (C.KEYFRAME_INTERVAL_SEC || 1)));
 
     const video = window.EngineDecodeWorker.createVideo();
     const cvs = window.EngineCanvasWorker.create(cw, ch);
@@ -47,81 +53,98 @@ window.EngineChunkWorker = (function () {
 
       enc = window.EngineEncodeWorker.create(codecInfo, cw, ch, bitrate, fps);
 
-      let encoded = 0;
-      enc.encodeCanvas(canvas, 0, true);
-      encoded = 1;
-      if (onFrameProgress) { try { onFrameProgress(encoded / totalFrames); } catch (e) {} }
+      let frameCounter = 0;
+      let lastOutUs = 0;
 
-      if (totalFrames > 1) {
-        const playRate = clamp(speed, 0.25, 4);
-        try { video.playbackRate = playRate; } catch (e) {}
+      // Initial keyframe at t=0 from current frame
+      enc.encodeCanvas(canvas, 0, true);
+      frameCounter = 1;
+
+      if (outLen > 0.02) {
+        video.playbackRate = clamp(speed, 0.25, 4);
         try {
           const p = video.play();
           if (p && p.catch) p.catch(() => {});
         } catch (e) {}
 
-        const wallStart = performance.now();
-        const maxWallMs = outLen * 1000 * 1.5 + 5000;
-
         await new Promise((resolve) => {
+          let finished = false;
+          let rvfcId = null;
           let rafId = null;
           let safetyTo = null;
-          let finished = false;
 
           const finish = () => {
             if (finished) return;
             finished = true;
-            if (rafId) cancelAnimationFrame(rafId);
             if (safetyTo) clearTimeout(safetyTo);
+            try {
+              if (rvfcId != null && typeof video.cancelVideoFrameCallback === 'function') {
+                video.cancelVideoFrameCallback(rvfcId);
+              }
+            } catch (e) {}
+            try { if (rafId) cancelAnimationFrame(rafId); } catch (e) {}
+            try { video.pause(); } catch (e) {}
             resolve();
           };
 
-          const tick = () => {
+          safetyTo = setTimeout(finish, outLen * 1000 * 1.8 + 8000);
+
+          const handleMediaTime = (mediaTime) => {
             if (finished) return;
-            const now = performance.now();
-            if (now - wallStart > maxWallMs) return finish();
-            if (video.ended) return finish();
+            let srcElapsed = mediaTime - clip.startTime;
+            if (srcElapsed < -0.08) return;
+            if (srcElapsed >= sourceLen + 0.02 || video.ended) { finish(); return; }
 
-            const srcElapsed = Math.max(0, (video.currentTime || 0) - clip.startTime);
-            const outElapsed = srcElapsed / playRate;
-            const targetIdx = Math.min(totalFrames - 1, Math.floor(outElapsed * fps));
+            srcElapsed = Math.max(0, Math.min(sourceLen, srcElapsed));
+            const outUs = Math.round((srcElapsed / speed) * 1e6);
 
-            if (targetIdx >= encoded) {
+            if (outUs - lastOutUs >= minDeltaUs) {
               window.EngineCanvasWorker.drawCover(ctx, video, cw, ch);
-              while (encoded <= targetIdx && encoded < totalFrames) {
-                const tsUs = Math.round(encoded * 1e6 / fps);
-                const isKey = (encoded % keyInterval) === 0;
-                enc.encodeCanvas(canvas, tsUs, isKey);
-                encoded++;
-              }
-              if (onFrameProgress) {
-                try { onFrameProgress(Math.min(1, encoded / totalFrames)); } catch (e) {}
+              const isKey = (frameCounter % keyIntervalFrames) === 0;
+              enc.encodeCanvas(canvas, outUs, isKey);
+              frameCounter++;
+              lastOutUs = outUs;
+              if (onFrameProgress && frameCounter % 4 === 0) {
+                try { onFrameProgress(Math.min(1, outUs / outLenUs)); } catch (e) {}
               }
             }
-
-            if (encoded >= totalFrames) return finish();
-            rafId = requestAnimationFrame(tick);
           };
 
-          rafId = requestAnimationFrame(tick);
-          safetyTo = setTimeout(finish, maxWallMs + 2000);
-        });
+          if (typeof video.requestVideoFrameCallback === 'function') {
+            const onVideoFrame = (now, meta) => {
+              if (finished) return;
+              const mt = (meta && typeof meta.mediaTime === 'number') ? meta.mediaTime : video.currentTime;
+              handleMediaTime(mt);
+              if (!finished) {
+                try { rvfcId = video.requestVideoFrameCallback(onVideoFrame); } catch (e) { rvfcId = null; }
+              }
+            };
+            try { rvfcId = video.requestVideoFrameCallback(onVideoFrame); } catch (e) { rvfcId = null; }
+          }
 
-        try { video.pause(); } catch (e) {}
+          if (rvfcId == null) {
+            const loop = () => {
+              if (finished) return;
+              handleMediaTime(video.currentTime);
+              if (!finished) rafId = requestAnimationFrame(loop);
+            };
+            rafId = requestAnimationFrame(loop);
+          }
+        });
       }
 
-      if (encoded < totalFrames) {
+      // Ensure last frame reaches end
+      if (frameCounter > 0 && lastOutUs < outLenUs - frameDurUs * 1.2) {
+        const finalTs = Math.max(lastOutUs + 1000, outLenUs - frameDurUs);
         window.EngineCanvasWorker.drawCover(ctx, video, cw, ch);
-        while (encoded < totalFrames) {
-          const tsUs = Math.round(encoded * 1e6 / fps);
-          const isKey = (encoded % keyInterval) === 0;
-          enc.encodeCanvas(canvas, tsUs, isKey);
-          encoded++;
-        }
+        enc.encodeCanvas(canvas, finalTs, false);
+        frameCounter++;
+        lastOutUs = finalTs;
       }
 
       await enc.flush();
       const chunks = enc.chunks.slice();
+      const decoderConfig = enc.getDecoderConfig();
       enc.close();
       enc = null;
 
@@ -135,6 +158,7 @@ window.EngineChunkWorker = (function () {
         fps,
         durationMs: Math.round(outLen * 1000),
         muxCodec: codecInfo.muxCodec,
+        decoderConfig,
         poster
       };
     } finally {
