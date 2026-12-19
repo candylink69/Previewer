@@ -27,6 +27,6 @@
       "/storage/emulated/0/DCIM/Previewer/"
     ],
     "chunkSizeBytes": 524288,
-    "allowedExtensions": [".webm", ".mp4"]
+    "allowedExtensions": [".webm", ".mp4", ".gif"]
   }
 }
