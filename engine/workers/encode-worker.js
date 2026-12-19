@@ -1,4 +1,14 @@
 window.EngineEncodeWorker = (function () {
+  function toUint8Array(v) {
+    if (!v) return null;
+    if (v instanceof Uint8Array) return new Uint8Array(v);
+    if (v instanceof ArrayBuffer) return new Uint8Array(v.slice(0));
+    if (v.buffer instanceof ArrayBuffer) {
+      return new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
+    }
+    return null;
+  }
+
   function create(codecInfo, cw, ch, bitrate, fps) {
     if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') {
       throw new Error('WebCodecs VideoEncoder not supported');
@@ -6,9 +16,10 @@ window.EngineEncodeWorker = (function () {
 
     const chunks = [];
     let encoderError = null;
+    let avcC = null;
 
     const encoder = new VideoEncoder({
-      output: (chunk) => {
+      output: (chunk, meta) => {
         const data = new Uint8Array(chunk.byteLength);
         chunk.copyTo(data);
         chunks.push({
@@ -17,6 +28,9 @@ window.EngineEncodeWorker = (function () {
           timestampUs: chunk.timestamp,
           durationUs: chunk.duration || Math.round(1e6 / fps)
         });
+        if (meta && meta.decoderConfig && meta.decoderConfig.description && !avcC) {
+          avcC = toUint8Array(meta.decoderConfig.description);
+        }
       },
       error: (e) => {
         encoderError = e;
@@ -24,19 +38,18 @@ window.EngineEncodeWorker = (function () {
       }
     });
 
-    const config = Object.assign({}, codecInfo && codecInfo.config ? codecInfo.config : {}, {
-      codec: codecInfo ? codecInfo.codec : 'vp8',
-      width: cw,
-      height: ch,
-      bitrate,
-      framerate: fps
-    });
+    const config = Object.assign(
+      {},
+      codecInfo && codecInfo.config ? codecInfo.config : {},
+      { codec: codecInfo.codec, width: cw, height: ch, bitrate, framerate: fps }
+    );
 
     encoder.configure(config);
 
     return {
       chunks,
       getError() { return encoderError; },
+      getDecoderConfig() { return avcC ? { description: avcC } : null; },
       encodeCanvas(canvas, timestampUs, isKey) {
         if (encoderError) throw encoderError;
         const frame = new VideoFrame(canvas, {
