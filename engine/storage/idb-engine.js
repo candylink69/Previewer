@@ -8,14 +8,10 @@ window.EngineDB = (function () {
   let useFallback = false;
 
   function lsGet(key, def) {
-    try {
-      const raw = localStorage.getItem(key);
-      return raw ? JSON.parse(raw) : def;
-    } catch (e) { return def; }
+    try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : def; }
+    catch (e) { return def; }
   }
-  function lsSet(key, val) {
-    localStorage.setItem(key, JSON.stringify(val));
-  }
+  function lsSet(key, val) { localStorage.setItem(key, JSON.stringify(val)); }
 
   function blobToDataUrl(blob) {
     return new Promise((res, rej) => {
@@ -25,26 +21,20 @@ window.EngineDB = (function () {
       fr.readAsDataURL(blob);
     });
   }
-
   function dataUrlToBlob(dataUrl) {
     const parts = String(dataUrl || '').split(',');
     const m = (parts[0] || '').match(/:(.*?);/);
     const mime = m ? m[1] : 'video/webm';
     const bin = atob(parts[1] || '');
-    const len = bin.length;
-    const arr = new Uint8Array(len);
-    for (let i = 0; i < len; i++) arr[i] = bin.charCodeAt(i);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
     return new Blob([arr], { type: mime });
   }
 
   function openDB() {
     if (dbPromise) return dbPromise;
     dbPromise = new Promise((resolve, reject) => {
-      if (typeof indexedDB === 'undefined') {
-        useFallback = true;
-        reject(new Error('IndexedDB unavailable'));
-        return;
-      }
+      if (typeof indexedDB === 'undefined') { useFallback = true; reject(new Error('IndexedDB unavailable')); return; }
       let req;
       try { req = indexedDB.open(DB_NAME, DB_VERSION); }
       catch (e) { useFallback = true; reject(e); return; }
@@ -83,7 +73,6 @@ window.EngineDB = (function () {
       req.onerror = () => rej(req.error);
     });
   }
-
   async function idbCreateFolder(name) {
     const db = await openDB();
     const tx = db.transaction('folders', 'readwrite');
@@ -95,7 +84,6 @@ window.EngineDB = (function () {
     await txDone(tx);
     return id;
   }
-
   async function idbGetAllPreviews() {
     const db = await openDB();
     const tx = db.transaction('previews', 'readonly');
@@ -105,7 +93,6 @@ window.EngineDB = (function () {
       req.onerror = () => rej(req.error);
     });
   }
-
   async function idbGetPreview(id) {
     const db = await openDB();
     const tx = db.transaction('previews', 'readonly');
@@ -115,7 +102,6 @@ window.EngineDB = (function () {
       req.onerror = () => rej(req.error);
     });
   }
-
   async function idbSavePreview(record) {
     const db = await openDB();
     const tx = db.transaction('previews', 'readwrite');
@@ -127,14 +113,28 @@ window.EngineDB = (function () {
     await txDone(tx);
     return id;
   }
-
+  async function idbUpdatePreview(id, patch) {
+    const db = await openDB();
+    const tx = db.transaction('previews', 'readwrite');
+    const store = tx.objectStore('previews');
+    const existing = await new Promise((res, rej) => {
+      const r = store.get(id);
+      r.onsuccess = () => res(r.result || null);
+      r.onerror = () => rej(r.error);
+    });
+    if (!existing) { await txDone(tx); return null; }
+    const updated = Object.assign({}, existing, patch);
+    if (patch.blob) updated.size = patch.blob.size;
+    store.put(updated);
+    await txDone(tx);
+    return updated;
+  }
   async function idbDeletePreview(id) {
     const db = await openDB();
     const tx = db.transaction('previews', 'readwrite');
     tx.objectStore('previews').delete(id);
     await txDone(tx);
   }
-
   async function idbDeleteFolder(id) {
     const db = await openDB();
     const all = await idbGetAllPreviews();
@@ -146,54 +146,37 @@ window.EngineDB = (function () {
     await txDone(tx);
   }
 
-  // -------- public API with fallback --------
-
   async function getFolders() {
-    if (!useFallback) {
-      try { return await idbGetFolders(); } catch (e) { useFallback = true; }
-    }
+    if (!useFallback) { try { return await idbGetFolders(); } catch (e) { useFallback = true; } }
     return lsGet(LS_FOLDERS, []);
   }
-
   async function getFolder(id) {
     const fs = await getFolders();
     return fs.find(f => f.id === id) || null;
   }
-
   async function createFolder(name) {
     const clean = (name || '').trim();
     if (!clean) throw new Error('Folder name required');
-    if (!useFallback) {
-      try { return await idbCreateFolder(clean); } catch (e) { useFallback = true; }
-    }
+    if (!useFallback) { try { return await idbCreateFolder(clean); } catch (e) { useFallback = true; } }
     const fs = lsGet(LS_FOLDERS, []);
     const id = Date.now() + Math.floor(Math.random() * 1000);
     fs.push({ id, name: clean, createdAt: Date.now() });
     lsSet(LS_FOLDERS, fs);
     return id;
   }
-
   async function getAllPreviews() {
-    if (!useFallback) {
-      try { return await idbGetAllPreviews(); } catch (e) { useFallback = true; }
-    }
+    if (!useFallback) { try { return await idbGetAllPreviews(); } catch (e) { useFallback = true; } }
     const raw = lsGet(LS_PREVIEWS, []);
     return raw.map(it => Object.assign({}, it, {
       blob: it.dataUrl ? dataUrlToBlob(it.dataUrl) : new Blob([], { type: 'video/webm' })
     }));
   }
-
   async function getPreviewsByFolder(folderId) {
     const all = await getAllPreviews();
-    return all
-      .filter(p => p.folderId === folderId)
-      .sort((a, b) => (b.time || 0) - (a.time || 0));
+    return all.filter(p => p.folderId === folderId).sort((a, b) => (b.time || 0) - (a.time || 0));
   }
-
   async function getPreview(id) {
-    if (!useFallback) {
-      try { return await idbGetPreview(id); } catch (e) { useFallback = true; }
-    }
+    if (!useFallback) { try { return await idbGetPreview(id); } catch (e) { useFallback = true; } }
     const raw = lsGet(LS_PREVIEWS, []);
     const it = raw.find(p => p.id === id);
     if (!it) return null;
@@ -201,7 +184,6 @@ window.EngineDB = (function () {
       blob: it.dataUrl ? dataUrlToBlob(it.dataUrl) : new Blob([], { type: 'video/webm' })
     });
   }
-
   async function savePreview(folderId, name, blob, meta) {
     const base = {
       folderId,
@@ -218,9 +200,8 @@ window.EngineDB = (function () {
     const raw = lsGet(LS_PREVIEWS, []);
     const id = Date.now() + Math.floor(Math.random() * 1000);
     raw.push(Object.assign({}, base, { id, dataUrl }));
-    try {
-      lsSet(LS_PREVIEWS, raw);
-    } catch (e) {
+    try { lsSet(LS_PREVIEWS, raw); }
+    catch (e) {
       while (raw.length > 1) {
         raw.shift();
         try { lsSet(LS_PREVIEWS, raw); break; } catch (_) {}
@@ -228,28 +209,40 @@ window.EngineDB = (function () {
     }
     return id;
   }
-
-  async function deletePreview(id) {
+  async function updatePreview(id, patch) {
     if (!useFallback) {
-      try { await idbDeletePreview(id); return; } catch (e) { useFallback = true; }
+      try { return await idbUpdatePreview(id, patch); }
+      catch (e) { useFallback = true; }
     }
+    const raw = lsGet(LS_PREVIEWS, []);
+    const idx = raw.findIndex(p => p.id === id);
+    if (idx < 0) return null;
+    let rec = Object.assign({}, raw[idx]);
+    if (patch.blob) {
+      rec.dataUrl = await blobToDataUrl(patch.blob);
+      rec.size = patch.blob.size;
+      const p2 = Object.assign({}, patch);
+      delete p2.blob;
+      Object.assign(rec, p2);
+    } else {
+      Object.assign(rec, patch);
+    }
+    raw[idx] = rec;
+    lsSet(LS_PREVIEWS, raw);
+    return rec;
+  }
+  async function deletePreview(id) {
+    if (!useFallback) { try { await idbDeletePreview(id); return; } catch (e) { useFallback = true; } }
     lsSet(LS_PREVIEWS, lsGet(LS_PREVIEWS, []).filter(p => p.id !== id));
   }
-
   async function deleteFolder(id) {
-    if (!useFallback) {
-      try { await idbDeleteFolder(id); return; } catch (e) { useFallback = true; }
-    }
+    if (!useFallback) { try { await idbDeleteFolder(id); return; } catch (e) { useFallback = true; } }
     lsSet(LS_FOLDERS, lsGet(LS_FOLDERS, []).filter(f => f.id !== id));
     lsSet(LS_PREVIEWS, lsGet(LS_PREVIEWS, []).filter(p => p.folderId !== id));
   }
-
   async function init() {
     let fs = await getFolders();
-    if (!fs.length) {
-      await createFolder('My Previews');
-      fs = await getFolders();
-    }
+    if (!fs.length) { await createFolder('My Previews'); fs = await getFolders(); }
     const def = fs[0].id;
     const all = await getAllPreviews();
     const orphans = all.filter(p => p.folderId == null);
@@ -283,6 +276,7 @@ window.EngineDB = (function () {
     getPreviewsByFolder,
     getPreview,
     savePreview,
+    updatePreview,
     deletePreview,
     deleteFolder
   };
