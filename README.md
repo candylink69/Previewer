@@ -28,7 +28,9 @@ Previewer-APK/
 │   │   ├── webm-muxer.js
 │   │   ├── muxer.js           # WebM/MP4 muxing (mp4-muxer / webm-muxer)
 │   │   ├── frame-store.js     # Frame/Chunk temporary storage
-│   │   └── assembler.js       # Ordered clips merging (sequence order)
+│   │   ├── assembler.js       # Ordered clips merging (sequence order)
+│   │   ├── mp4-muxer.js
+│   │   └── gif-encoder.js
 │   ├── storage/
 │   │   ├── idb-engine.js      # IndexedDB for previews/folders
 │   │   ├── opfs-engine.js     # OPFS streaming for large temp files
