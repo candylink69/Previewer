@@ -10,8 +10,9 @@ window.EngineAssembler = (function () {
 
     const width = options.width || clips[0].width;
     const height = options.height || clips[0].height;
-    const muxCodec = options.muxCodec || clips[0].muxCodec || 'V_VP8';
-    const fps = options.fps || clips[0].fps || 16;
+    const fps = options.fps || clips[0].fps || 24;
+    const container = options.container || ((options.muxCodec === 'avc1') ? 'mp4' : 'webm');
+    const muxCodec = options.muxCodec || (container === 'mp4' ? 'avc1' : (clips[0].muxCodec || 'V_VP8'));
 
     let totalDurationMs = 0;
     let totalChunks = 0;
@@ -20,12 +21,30 @@ window.EngineAssembler = (function () {
       totalChunks += c.chunks ? c.chunks.length : 0;
     });
 
+    const declaredDurationMs = options.durationMs != null ? Number(options.durationMs) : totalDurationMs;
+
+    let avcC = options.avcC || null;
+    if (!avcC) {
+      for (const c of clips) {
+        if (c.decoderConfig && c.decoderConfig.description) {
+          avcC = c.decoderConfig.description;
+          break;
+        }
+      }
+    }
+
+    if (container === 'mp4' && !avcC) {
+      throw new Error('MP4 muxing failed: H.264 decoder config (avcC) not received');
+    }
+
     const muxer = window.EngineMuxer.create({
+      container,
       width,
       height,
       muxCodec,
       fps,
-      durationMs: totalDurationMs
+      durationMs: declaredDurationMs,
+      avcC
     });
 
     let cumulativeMs = 0;
@@ -47,7 +66,7 @@ window.EngineAssembler = (function () {
       cumulativeMs += Number(clip.durationMs) || 0;
     }
 
-    return muxer.finalize(totalDurationMs);
+    return muxer.finalize(declaredDurationMs);
   }
 
   return { assemble };
