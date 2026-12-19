@@ -1,0 +1,32 @@
+{
+  "name": "PreviewerEngineServer",
+  "version": "1.0.0",
+  "description": "Local HopWeb PHP bridge for Previewer APK download and engine heartbeat",
+  "phpPortDefault": 57249,
+  "baseUrl": "http://127.0.0.1:57249",
+  "routes": {
+    "save": {
+      "path": "/save.php",
+      "nestedPath": "/server/save.php",
+      "modes": ["binary", "chunk_init", "chunk_part", "base64", "status"]
+    },
+    "check": {
+      "path": "/check.php",
+      "nestedPath": "/server/check.php"
+    },
+    "background": {
+      "path": "/background.php",
+      "nestedPath": "/server/background.php",
+      "actions": ["ping", "status", "clear"]
+    }
+  },
+  "storage": {
+    "primary": "/storage/emulated/0/Movies/Previewer/",
+    "fallbacks": [
+      "/storage/emulated/0/Download/Previewer/",
+      "/storage/emulated/0/DCIM/Previewer/"
+    ],
+    "chunkSizeBytes": 524288,
+    "allowedExtensions": [".webm", ".mp4"]
+  }
+}
